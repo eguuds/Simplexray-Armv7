@@ -110,3 +110,16 @@ jobs:
           name: simplexray-armv7-android7
           path: app/build/outputs/apk/release/*.apk
           if-no-files-found: error
+-buildvcs=false \
+            -ldflags="-X github.com/xtls/xray-core/core.build=$(git rev-parse --short=7 HEAD) -s -w -buildid= -checklinkname=0" ./main
+
+      - name: Build APK
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: simplexray-armv7-android6
+          path: app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
