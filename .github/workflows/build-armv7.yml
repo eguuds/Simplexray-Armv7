@@ -119,5 +119,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: simplexray-armv7-android7
-          path: app/build/outputs/apk/release/*.apk
+          path: app/build/outputs/apk/release/simplexray-armeabi-v7a.apk
           if-no-files-found: error
