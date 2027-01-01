@@ -68,6 +68,10 @@ jobs:
           sub(F, "Files.newInputStream(targetFile.toPath())", "targetFile.inputStream()")
           sub(F, "import java.nio.file.Files\n", "")
 
+          # Android 7 ke bawah: ClipboardManager harus dibuat di main thread
+          sub(F, "val clipboardContent = getClipboardContent(application)",
+              "val clipboardContent = withContext(Dispatchers.Main) { getClipboardContent(application) }")
+
           # java.util.Base64 baru ada di API 26
           for f in [F, K + "viewmodel/ConfigEditViewModel.kt", K + "common/configFormat/SimpleXrayFormatConverter.kt"]:
               p = pathlib.Path(f)
