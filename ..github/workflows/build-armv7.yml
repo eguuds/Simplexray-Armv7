@@ -1,0 +1,113 @@
+name: Build SimpleXray armv7 (Android 7+)
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          repository: lhear/SimpleXray
+          ref: fb4a5805ddacb8f0afba0c912b4387049b6117dd
+          submodules: recursive
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools platforms;android-35 ndk;28.2.13676358'
+
+      - name: Baca versi
+        run: grep -E '^[A-Z_]+=' version.properties >> "$GITHUB_ENV"
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: false
+
+      - name: Patch untuk armv7 dan Android 7
+        run: |
+          cat > "$RUNNER_TEMP/patch.py" <<'PY'
+          import pathlib, shutil
+
+          def sub(path, old, new, count=1):
+              p = pathlib.Path(path)
+              s = p.read_text()
+              assert s.count(old) == count, f"{path}: '{old}' ditemukan {s.count(old)}x, harusnya {count}x"
+              p.write_text(s.replace(old, new))
+
+          G = "app/build.gradle"
+          sub(G, 'abiFilters "arm64-v8a", "x86_64"', 'abiFilters "armeabi-v7a"')
+          sub(G, 'include "arm64-v8a", "x86_64"', 'include "armeabi-v7a"')
+          sub(G, "universalApk true", "universalApk false")
+          sub(G, "minSdk 29", "minSdk 24")
+          # Android 7 butuh tanda tangan v2; bawaan proyek hanya v3 (Android 9+)
+          sub(G, "enableV1Signing false", "enableV1Signing true", 2)
+          sub(G, "enableV2Signing false", "enableV2Signing true", 2)
+
+          sub("app/src/main/jni/Application.mk", "APP_ABI := arm64-v8a", "APP_ABI := armeabi-v7a")
+
+          K = "app/src/main/kotlin/com/simplexray/an/"
+          T = K + "service/TProxyService.kt"
+          sub(T, "if (!handler.hasCallbacks(broadcastLogsRunnable)) {", "if (logBroadcastBuffer.size == 1) {")
+          sub(T, "if (prefs.httpProxyEnabled) {", "if (prefs.httpProxyEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {")
+          sub(T, "        val name: CharSequence = getString(R.string.app_name)\n",
+                 "        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return\n        val name: CharSequence = getString(R.string.app_name)\n")
+
+          F = K + "data/source/FileManager.kt"
+          sub(F, "Files.newInputStream(targetFile.toPath())", "targetFile.inputStream()")
+          sub(F, "import java.nio.file.Files\n", "")
+
+          # java.util.Base64 baru ada di API 26
+          for f in [F, K + "viewmodel/ConfigEditViewModel.kt", K + "common/configFormat/SimpleXrayFormatConverter.kt"]:
+              p = pathlib.Path(f)
+              s = p.read_text().replace("import java.util.Base64\n", "import android.util.Base64\n")
+              s = s.replace("Base64.getUrlEncoder().encodeToString(compressed)", "Base64.encodeToString(compressed, Base64.URL_SAFE or Base64.NO_WRAP)")
+              s = s.replace("Base64.getUrlDecoder().decode(parts[1])", "Base64.decode(parts[1], Base64.URL_SAFE)")
+              p.write_text(s)
+
+          # Ikon adaptif butuh API 26; Android 7 pakai layer-list
+          res = pathlib.Path("app/src/main/res")
+          (res / "mipmap-anydpi-v26").mkdir()
+          for name, bg in [("ic_launcher", "ic_launcher"), ("ic_banner", "ic_banner")]:
+              shutil.move(res / "mipmap-anydpi" / f"{name}.xml", res / "mipmap-anydpi-v26" / f"{name}.xml")
+              (res / "mipmap-anydpi" / f"{name}.xml").write_text(f'''<?xml version="1.0" encoding="utf-8"?>
+          <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+              <item android:drawable="@color/{bg}_background"/>
+              <item android:drawable="@mipmap/{name}_foreground"/>
+          </layer-list>
+          ''')
+          PY
+          python3 "$RUNNER_TEMP/patch.py"
+
+      - name: Unduh geoip dan geosite
+        run: |
+          base=https://github.com/lhear/v2ray-rules-dat/releases/download
+          wget "$base/$GEOIP_VERSION/geoip.dat" -O app/src/main/assets/geoip.dat
+          wget "$base/$GEOSITE_VERSION/geosite.dat" -O app/src/main/assets/geosite.dat
+
+      - name: Build Xray-core armv7
+        run: |
+          git clone --depth 1 --branch "$XRAY_CORE_VERSION" https://github.com/XTLS/Xray-core.git "$RUNNER_TEMP/xray"
+          out="$PWD/app/src/main/jniLibs/armeabi-v7a"
+          mkdir -p "$out"
+          cd "$RUNNER_TEMP/xray"
+          export GOOS=android GOARCH=arm GOARM=7 CGO_ENABLED=1
+          export CC="$ANDROID_HOME/ndk/$NDK_VERSION/toolchains/llvm/prebuilt/linux-x86_64/bin/armv7a-linux-androideabi24-clang"
+          go build -o "$out/libxray.so" -trimpath -buildvcs=false \
+            -ldflags="-X github.com/xtls/xray-core/core.build=$(git rev-parse --short=7 HEAD) -s -w -buildid= -checklinkname=0" ./main
+
+      - name: Build APK
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: simplexray-armv7-android7
+          path: app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
