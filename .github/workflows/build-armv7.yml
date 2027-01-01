@@ -1,4 +1,4 @@
-name: Build SimpleXray armv7 (Android 7+)
+name: Build SimpleXray armv7 (Android 6+)
 on:
   workflow_dispatch:
 
@@ -29,7 +29,7 @@ jobs:
           go-version: ${{ env.GO_VERSION }}
           cache: false
 
-      - name: Patch untuk armv7 dan Android 7
+      - name: Patch untuk armv7 dan Android 6
         run: |
           cat > "$RUNNER_TEMP/patch.py" <<'PY'
           import pathlib, shutil
@@ -43,8 +43,8 @@ jobs:
           G = "app/build.gradle"
           sub(G, 'abiFilters "arm64-v8a", "x86_64"', 'abiFilters "armeabi-v7a"')
           sub(G, 'include "arm64-v8a", "x86_64"', 'include "armeabi-v7a"')
-          sub(G, "minSdk 29", "minSdk 24")
-          # Android 7 butuh tanda tangan v2; bawaan proyek hanya v3 (Android 9+)
+          sub(G, "minSdk 29", "minSdk 23")
+          # Android 6/7 butuh tanda tangan v2; bawaan proyek hanya v3 (Android 9+)
           sub(G, "enableV1Signing false", "enableV1Signing true", 2)
           sub(G, "enableV2Signing false", "enableV2Signing true", 2)
 
@@ -56,6 +56,13 @@ jobs:
           sub(T, "if (prefs.httpProxyEnabled) {", "if (prefs.httpProxyEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {")
           sub(T, "        val name: CharSequence = getString(R.string.app_name)\n",
                  "        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return\n        val name: CharSequence = getString(R.string.app_name)\n")
+
+          # stopForeground(int) baru ada di API 24
+          sub(T, "stopForeground(Service.STOP_FOREGROUND_REMOVE)", "@Suppress(\"DEPRECATION\") stopForeground(true)")
+
+          # Kontras navigation bar baru ada di API 29
+          sub(K + "activity/MainActivity.kt", "window.isNavigationBarContrastEnforced = false",
+              "if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) window.isNavigationBarContrastEnforced = false")
 
           F = K + "data/source/FileManager.kt"
           sub(F, "Files.newInputStream(targetFile.toPath())", "targetFile.inputStream()")
@@ -69,7 +76,7 @@ jobs:
               s = s.replace("Base64.getUrlDecoder().decode(parts[1])", "Base64.decode(parts[1], Base64.URL_SAFE)")
               p.write_text(s)
 
-          # Ikon adaptif butuh API 26; Android 7 pakai layer-list
+          # Ikon adaptif butuh API 26; Android 6/7 pakai layer-list
           res = pathlib.Path("app/src/main/res")
           (res / "mipmap-anydpi-v26").mkdir()
           for name, bg in [("ic_launcher", "ic_launcher"), ("ic_banner", "ic_banner")]:
@@ -96,21 +103,8 @@ jobs:
           mkdir -p "$out"
           cd "$RUNNER_TEMP/xray"
           export GOOS=android GOARCH=arm GOARM=7 CGO_ENABLED=1
-          export CC="$ANDROID_HOME/ndk/$NDK_VERSION/toolchains/llvm/prebuilt/linux-x86_64/bin/armv7a-linux-androideabi24-clang"
+          export CC="$ANDROID_HOME/ndk/$NDK_VERSION/toolchains/llvm/prebuilt/linux-x86_64/bin/armv7a-linux-androideabi23-clang"
           go build -o "$out/libxray.so" -trimpath -buildvcs=false \
-            -ldflags="-X github.com/xtls/xray-core/core.build=$(git rev-parse --short=7 HEAD) -s -w -buildid= -checklinkname=0" ./main
-
-      - name: Build APK
-        run: |
-          chmod +x gradlew
-          ./gradlew assembleRelease
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: simplexray-armv7-android7
-          path: app/build/outputs/apk/release/*.apk
-          if-no-files-found: error
--buildvcs=false \
             -ldflags="-X github.com/xtls/xray-core/core.build=$(git rev-parse --short=7 HEAD) -s -w -buildid= -checklinkname=0" ./main
 
       - name: Build APK
